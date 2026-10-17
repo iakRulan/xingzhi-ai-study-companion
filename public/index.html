@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>行知 · AI 研学伴游</title>
+  <link rel="stylesheet" href="/styles.css?v=5">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-route" viewBox="0 0 24 24"><path d="M6 4.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Zm12 10a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM6 9.5v3a4 4 0 0 0 4 4h4.5"/><path d="M12.5 13.5 16 16.5"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4.5 7.5h3l1.2-2h6.6l1.2 2h3a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18V9a1.5 1.5 0 0 1 1.5-1.5Z"/><circle cx="12" cy="13" r="3.6"/></symbol>
+    <symbol id="i-sprout" viewBox="0 0 24 24"><path d="M12 20v-7.5"/><path d="M12 12.5c0-4 3-7 8-7 0 4.5-3.2 7-8 7Z"/><path d="M12 15c0-3-2.2-5.5-6-5.5 0 3.4 2.4 5.5 6 5.5Z"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18.5l-1.8-5.9L4.5 10.8 10.2 9 12 3.5Z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s6-5.3 6-10a6 6 0 1 0-12 0c0 4.7 6 10 6 10Z"/><circle cx="12" cy="11" r="2.2"/></symbol>
+    <symbol id="i-ticket" viewBox="0 0 24 24"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h13A1.5 1.5 0 0 1 20 8.5v2a2.5 2.5 0 0 0 0 5v2a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5v-2a2.5 2.5 0 0 0 0-5v-2Z"/><path d="M13.5 7v10" stroke-dasharray="2 2.5"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M5 10v4h3l4 3.5v-11L8 10H5Z"/><path d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2-4.9"/><path d="M19.5 4.5v4h-4"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H6M11 6l-6 6 6 6"/></symbol>
+  </svg>
+
+  <div class="stage">
+    <div class="watermark" aria-hidden="true">行知</div>
+    <div class="phone">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark">行</span>
+          <div class="brand-text"><strong>行知</strong><small>AI 研学伴游</small></div>
+        </div>
+        <div class="status-pill" id="status-pill"><span class="dot"></span>连接中…</div>
+      </header>
+
+      <main id="app-main">
+        <!-- ============ 首页 ============ -->
+        <section id="screen-home" class="screen is-active">
+          <div class="hero">
+            <div class="hero-stamp"><svg class="icon"><use href="#i-spark"/></svg>AI × 亲子研学</div>
+            <h1>把今天的旅行，<br>变成孩子的<em>发现之旅</em>。</h1>
+            <p class="hero-sub">拍一张照，听一段故事；走一条路线，带回一本成长报告。</p>
+            <div class="hero-badges">
+              <span>百炼 Qwen 驱动</span><span>FlyAI 实时库存</span>
+            </div>
+          </div>
+
+          <div class="card setup-card">
+            <div class="field">
+              <div class="field-head"><label>孩子几岁</label><div class="age-value"><strong id="age-value">7</strong><span>岁</span></div></div>
+              <input type="range" id="age" min="4" max="15" value="7" step="1">
+              <div class="range-scale"><span>4</span><span>7</span><span>10</span><span>15</span></div>
+            </div>
+
+            <div class="field">
+              <label>喜欢什么</label>
+              <div class="chips" id="interest-chips">
+                <button type="button" class="chip is-active" data-interest="恐龙">恐龙</button>
+                <button type="button" class="chip is-active" data-interest="绘画">绘画</button>
+                <button type="button" class="chip" data-interest="自然">自然</button>
+                <button type="button" class="chip" data-interest="历史">历史</button>
+                <button type="button" class="chip" data-interest="科学">科学</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="field-head">
+                <label>去哪儿</label>
+              </div>
+              <div class="chips" id="city-chips">
+                <button type="button" class="chip is-active" data-city="杭州">杭州</button>
+                <button type="button" class="chip" data-city="北京">北京</button>
+                <button type="button" class="chip" data-city="西安">西安</button>
+                <button type="button" class="chip" data-city="上海">上海</button>
+              </div>
+            </div>
+
+            <button class="primary-btn" id="generate-btn">
+              <svg class="icon"><use href="#i-spark"/></svg>生成今天的探索手册
+            </button>
+            <p class="fineprint">真实景点与飞猪商品 · 约 30 秒生成</p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature"><span>01</span><strong>分龄讲解</strong><p>同一件展品，4 岁和 12 岁听到的不一样</p></div>
+            <div class="feature"><span>02</span><strong>来源可查</strong><p>史实、传说、争议分开标注</p></div>
+            <div class="feature"><span>03</span><strong>真实可订</strong><p>景点与酒店来自 FlyAI 实时库存</p></div>
+          </div>
+
+          <button class="continue-card hidden" id="continue-card">
+            <div><span>上次的探索还没结束</span><strong id="continue-title">继续出发</strong></div>
+            <svg class="icon"><use href="#i-arrow"/></svg>
+          </button>
+        </section>
+
+        <!-- ============ 行程 ============ -->
+        <section id="screen-plan" class="screen">
+          <div class="screen-head">
+            <button class="icon-btn" data-go="home" aria-label="返回"><svg class="icon"><use href="#i-back"/></svg></button>
+            <div><span class="eyebrow">今日探索手册</span><h2 id="plan-title">恐龙与西湖的一天</h2></div>
+          </div>
+          <p class="plan-summary" id="plan-summary"></p>
+          <div class="tip-card" id="weather-tip"></div>
+          <div class="meta-row" id="plan-meta"></div>
+          <div class="timeline" id="stops"></div>
+          <div class="card hotel-card hidden" id="hotel-card"></div>
+          <div class="plan-actions">
+            <button class="primary-btn" id="start-explore"><svg class="icon"><use href="#i-camera"/></svg>开始今天的探索</button>
+            <button class="ghost-btn" id="open-report">查看成长报告</button>
+          </div>
+          <p class="fineprint center">真实库存与价格来自 FlyAI 实时搜索</p>
+        </section>
+
+        <!-- ============ 发现 ============ -->
+        <section id="screen-explain" class="screen">
+          <div class="screen-head">
+            <button class="icon-btn" data-go="plan" aria-label="返回"><svg class="icon"><use href="#i-back"/></svg></button>
+            <div><span class="eyebrow">现场发现</span><h2>拍下让你好奇的东西</h2></div>
+          </div>
+
+          <div class="camera-card" id="camera-card">
+            <div class="camera-empty" id="camera-empty">
+              <div class="camera-art">
+                <svg class="icon"><use href="#i-camera"/></svg>
+                <span class="scan-line"></span>
+              </div>
+              <p>对准展品、建筑、植物或动物</p>
+              <div class="camera-actions">
+                <button class="primary-btn" id="sample-photo">用示例照片试试</button>
+                <label class="ghost-btn file-label">选择照片<input type="file" id="file-input" accept="image/*"></label>
+              </div>
+            </div>
+            <div class="photo-wrap hidden" id="photo-wrap">
+              <img id="photo-preview" alt="待讲解的照片">
+              <button class="photo-change" id="photo-change"><svg class="icon"><use href="#i-refresh"/></svg>换一张</button>
+            </div>
+          </div>
+
+          <div class="loading-card hidden" id="explain-loading">
+            <div class="loading-orbit"><span></span></div>
+            <div><strong>行知正在认真看…</strong><p>识别主体、查资料、组织成分龄讲解</p></div>
+          </div>
+
+          <div id="explain-result" class="hidden">
+            <div class="subject-row">
+              <div><span class="eyebrow">AI 识别</span><h3 id="subject"></h3></div>
+              <span class="confidence" id="confidence"></span>
+            </div>
+            <div class="mode-tabs" id="mode-tabs">
+              <button type="button" data-mode="story">故事版</button>
+              <button type="button" data-mode="explore" class="is-active">探索版</button>
+              <button type="button" data-mode="expert">专业版</button>
+            </div>
+            <p class="explain-text" id="explain-text"></p>
+            <button class="tts-btn" id="tts-btn"><svg class="icon"><use href="#i-sound"/></svg>朗读讲解</button>
+
+            <div class="facts" id="facts"></div>
+            <details class="sources">
+              <summary>查看资料来源</summary>
+              <ul id="sources"></ul>
+            </details>
+
+            <div class="task-card" id="task-card">
+              <span class="eyebrow">今天的任务</span>
+              <h4 id="task-title"></h4>
+              <p id="task-prompt"></p>
+              <button class="primary-btn" id="complete-task"><svg class="icon"><use href="#i-check"/></svg>完成任务 · 收集徽章</button>
+            </div>
+
+            <div class="proactive">
+              <svg class="icon"><use href="#i-spark"/></svg>
+              <p><strong>行知提醒</strong><span id="proactive-text">已停留 25 分钟，试试用“画一画”换个节奏。</span></p>
+            </div>
+
+            <div class="ask-section">
+              <h4>继续问行知</h4>
+              <div class="chat" id="chat"></div>
+              <div class="quick-questions" id="quick-questions"></div>
+              <form class="ask-form" id="ask-form">
+                <input id="ask-input" placeholder="问问它为什么…" autocomplete="off">
+                <button type="submit">发送</button>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ 成长 ============ -->
+        <section id="screen-report" class="screen">
+          <div class="screen-head">
+            <button class="icon-btn" data-go="plan" aria-label="返回"><svg class="icon"><use href="#i-back"/></svg></button>
+            <div><span class="eyebrow">成长报告</span><h2 id="report-title">今天，你是一位小小发现家</h2></div>
+          </div>
+
+          <div class="empty-card" id="report-empty">
+            <div class="empty-art"><svg class="icon"><use href="#i-sprout"/></svg></div>
+            <p>完成一次探索后，成长报告会出现在这里。</p>
+            <button class="ghost-btn" data-go="explain">先去发现点什么</button>
+          </div>
+
+          <div id="report-content" class="hidden">
+            <div class="stats" id="report-stats"></div>
+            <p class="report-summary" id="report-summary"></p>
+            <div class="badge-grid" id="report-badges"></div>
+            <div class="card"><h4>今天弄懂了</h4><div class="tags" id="report-knowledge"></div></div>
+            <div class="card"><h4>你问过的问题</h4><ul class="report-list" id="report-questions"></ul></div>
+            <div class="card"><h4>给家长的三条建议</h4><ul class="report-list" id="report-tips"></ul></div>
+            <div class="next-stop" id="report-next"></div>
+            <button class="primary-btn" id="share-report"><svg class="icon"><use href="#i-spark"/></svg>分享这份成长</button>
+            <button class="ghost-btn" id="restart">再走一条新线路</button>
+          </div>
+
+          <button class="ghost-btn hidden" id="build-report">生成本次成长报告</button>
+        </section>
+      </main>
+
+      <nav class="tabbar">
+        <button type="button" data-go="plan"><svg class="icon"><use href="#i-route"/></svg><span>行程</span></button>
+        <button type="button" class="nav-camera" data-go="explain"><span class="nav-camera-inner"><svg class="icon"><use href="#i-camera"/></svg></span><span>发现</span></button>
+        <button type="button" data-go="report"><svg class="icon"><use href="#i-sprout"/></svg><span>成长</span></button>
+      </nav>
+    </div>
+  </div>
+
+  <div class="loading-overlay hidden" id="loading-overlay">
+    <div class="loading-box">
+      <div class="loading-orbit"><span></span></div>
+      <strong id="loading-title">行知正在准备…</strong>
+      <p id="loading-sub">把真实景点、飞猪商品和孩子的兴趣编排在一起</p>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="/app.js?v=5"></script>
+</body>
+</html>

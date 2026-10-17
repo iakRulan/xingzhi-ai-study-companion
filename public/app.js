@@ -1,0 +1,742 @@
+const STORAGE_KEY = "xingzhi.v1";
+
+const defaultState = {
+  profile: { age: 7, interests: ["恐龙", "绘画"], city: "杭州", days: 1 },
+  plan: null,
+  explain: null,
+  explainMode: "explore",
+  photo: null,
+  messages: [],
+  asked: [],
+  doneTasks: [],
+  badges: [],
+  report: null,
+};
+
+let state = loadState();
+let currentAudio = null;
+let toastTimer = null;
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return structuredClone(defaultState);
+    const saved = JSON.parse(raw);
+    return {
+      ...structuredClone(defaultState),
+      ...saved,
+      profile: { ...defaultState.profile, ...(saved.profile || {}) },
+      photo: null,
+    };
+  } catch {
+    return structuredClone(defaultState);
+  }
+}
+
+function saveState() {
+  const { photo, ...persistable } = state;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(persistable));
+  } catch {
+    /* 本地存储不可用时忽略 */
+  }
+}
+
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  })[ch]);
+}
+
+function safeUrl(url) {
+  return typeof url === "string" && /^https:\/\//.test(url) ? url : "";
+}
+
+function toast(message) {
+  const el = $("#toast");
+  el.textContent = message;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+}
+
+function showLoading(title, sub) {
+  $("#loading-title").textContent = title || "行知正在准备…";
+  $("#loading-sub").textContent = sub || "把真实景点、飞猪商品和孩子的兴趣编排在一起";
+  $("#loading-overlay").classList.remove("hidden");
+}
+
+function hideLoading() {
+  $("#loading-overlay").classList.add("hidden");
+}
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok) throw new Error(data?.error || `请求失败（${res.status}）`);
+  return data;
+}
+
+/* ------------------------------ 导航 ------------------------------ */
+
+function go(screen) {
+  if (screen === "plan" && !state.plan) {
+    toast("先做一份探索手册吧");
+    screen = "home";
+  }
+  $$(".screen").forEach((el) => el.classList.remove("is-active"));
+  const target = $(`#screen-${screen}`);
+  if (target) {
+    target.classList.add("is-active");
+    target.scrollTop = 0;
+  }
+  if (screen === "plan" && state.plan) renderPlan();
+  $$(".tabbar button").forEach((btn) => {
+    const active =
+      (screen === "plan" && btn.dataset.go === "plan") ||
+      (screen === "explain" && btn.dataset.go === "explain") ||
+      (screen === "report" && btn.dataset.go === "report");
+    btn.classList.toggle("is-active", active);
+  });
+  if (screen === "report") renderReport();
+}
+
+/* ------------------------------ 首页 ------------------------------ */
+
+function renderHome() {
+  const { age, interests, city, days } = state.profile;
+  $("#age").value = age;
+  $("#age-value").textContent = age;
+  updateRange(age);
+  $$("#interest-chips .chip").forEach((chip) => {
+    chip.classList.toggle("is-active", interests.includes(chip.dataset.interest));
+  });
+  $$("#city-chips .chip").forEach((chip) => {
+    chip.classList.toggle("is-active", chip.dataset.city === city);
+  });
+  $$("#days-seg button").forEach((btn) => {
+    btn.classList.toggle("is-active", Number(btn.dataset.days) === days);
+  });
+  const cont = $("#continue-card");
+  if (state.plan) {
+    cont.classList.remove("hidden");
+    $("#continue-title").textContent = state.plan.title || "继续出发";
+  } else {
+    cont.classList.add("hidden");
+  }
+}
+
+function updateRange(age) {
+  const pct = Math.round(((age - 4) / 11) * 100);
+  $("#age").style.background = `linear-gradient(90deg, var(--teal) 0%, var(--teal) ${pct}%, var(--bg-deep) ${pct}%, var(--bg-deep) 100%)`;
+}
+
+async function generatePlan() {
+  showLoading("行知正在编排今天的路线…", "读取飞猪实时景点与酒店，再为孩子的兴趣设计任务");
+  try {
+    const plan = await api("/api/plan", {
+      age: state.profile.age,
+      interests: state.profile.interests,
+      city: state.profile.city,
+      days: state.profile.days,
+    });
+    state.plan = plan;
+    state.report = null;
+    saveState();
+    renderPlan();
+    hideLoading();
+    go("plan");
+    toast(plan.meta?.ai ? "手册已生成 · 百炼在线" : "手册已生成 · 示例模式");
+  } catch (err) {
+    hideLoading();
+    toast(err.message || "生成失败，请重试");
+  }
+}
+
+/* ------------------------------ 行程 ------------------------------ */
+
+function normalizeTaskType(type) {
+  return ["找一找", "数一数", "画一画", "问一问"].includes(type) ? type : "找一找";
+}
+
+function renderPlan() {
+  const plan = state.plan;
+  if (!plan) return;
+  $("#plan-title").textContent = plan.title || "今天的探索手册";
+  $("#plan-summary").textContent = plan.summary || "";
+  $("#weather-tip").textContent = plan.weatherTip || "跟着孩子的节奏走，累了就休息一下。";
+
+  const meta = [
+    `${state.profile.age} 岁`,
+    state.profile.interests.join(" · "),
+    state.profile.city,
+    plan.meta?.ai ? "百炼生成" : "示例行程",
+    plan.meta?.flyai === "live" ? "FlyAI 实时库存" : "本地商品链接",
+  ];
+  $("#plan-meta").innerHTML = meta.map((m) => `<span>${esc(m)}</span>`).join("");
+
+  $("#stops").innerHTML = (plan.stops || [])
+    .map((stop) => {
+      const tasks = (stop.tasks || [])
+        .map((task) => {
+          const type = normalizeTaskType(task.type);
+          return `<div class="task-item">
+            <span class="task-type" data-type="${esc(type)}">${esc(type)}</span>
+            <div class="task-body"><strong>${esc(task.title)}</strong><p>${esc(task.prompt || "")}</p></div>
+          </div>`;
+        })
+        .join("");
+      const url = safeUrl(stop.booking?.url);
+      const booking = url
+        ? `<a class="booking-link" href="${esc(url)}" target="_blank" rel="noopener"><svg class="icon"><use href="#i-ticket"/></svg>${esc(stop.booking?.label || "去飞猪看看")}</a>`
+        : "";
+      return `<div class="stop">
+        <span class="stop-dot"></span>
+        <div class="stop-card">
+          <div class="stop-top">
+            <span class="stop-time"><svg class="icon"><use href="#i-clock"/></svg>${esc(stop.time || "")}</span>
+            <span class="stop-duration">${esc(stop.duration || "")}</span>
+          </div>
+          <h3>${esc(stop.name)}</h3>
+          <div class="stop-address"><svg class="icon"><use href="#i-pin"/></svg><span>${esc(stop.address || "")}</span></div>
+          <p class="stop-why">${esc(stop.why || "")}</p>
+          <div class="tasks">${tasks}</div>
+          ${booking}
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  const hotel = plan.hotel;
+  const hotelCard = $("#hotel-card");
+  const hotelUrl = safeUrl(hotel?.detailUrl);
+  if (hotel && hotel.name) {
+    hotelCard.classList.remove("hidden");
+    hotelCard.innerHTML = `
+      ${hotel.mainPic ? `<img src="${esc(safeUrl(hotel.mainPic))}" alt="" onerror="this.remove()">` : ""}
+      <div class="hotel-info">
+        <span class="eyebrow">住得近一点</span>
+        <h4>${esc(hotel.name)}</h4>
+        <p>${esc(hotel.address || hotel.interestsPoi || "")}</p>
+        ${hotelUrl ? `<a href="${esc(hotelUrl)}" target="_blank" rel="noopener">去飞猪看看 →</a>` : ""}
+      </div>
+      <div class="hotel-price">${esc(hotel.price || "")}<small>起/晚</small></div>`;
+  } else {
+    hotelCard.classList.add("hidden");
+  }
+  $("#screen-plan").scrollTop = 0;
+}
+
+/* ------------------------------ 发现 ------------------------------ */
+
+function resetCamera() {
+  state.explain = null;
+  state.photo = null;
+  state.messages = [];
+  saveState();
+  $("#photo-wrap").classList.add("hidden");
+  $("#camera-empty").classList.remove("hidden");
+  $("#explain-result").classList.add("hidden");
+  $("#explain-loading").classList.add("hidden");
+  $("#screen-explain").scrollTop = 0;
+}
+
+function showPhoto(dataUrl) {
+  state.photo = dataUrl;
+  $("#photo-preview").src = dataUrl;
+  $("#camera-empty").classList.add("hidden");
+  $("#photo-wrap").classList.remove("hidden");
+}
+
+async function loadSamplePhoto() {
+  try {
+    const res = await fetch("/assets/trex-demo.jpg");
+    const blob = await res.blob();
+    const dataUrl = await blobToDataUrl(blob);
+    showPhoto(dataUrl);
+    await handleExplain(dataUrl);
+  } catch {
+    toast("示例图片加载失败");
+  }
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+function compressImage(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      const max = 1280;
+      let { width, height } = img;
+      if (width > max || height > max) {
+        const scale = Math.min(max / width, max / height);
+        width = Math.round(width * scale);
+        height = Math.round(height * scale);
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      canvas.getContext("2d").drawImage(img, 0, 0, width, height);
+      URL.revokeObjectURL(objectUrl);
+      resolve(canvas.toDataURL("image/jpeg", 0.86));
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(objectUrl);
+      reject(err);
+    };
+    img.src = objectUrl;
+  });
+}
+
+async function handleExplain(dataUrl) {
+  $("#explain-loading").classList.remove("hidden");
+  $("#explain-result").classList.add("hidden");
+  try {
+    const result = await api("/api/explain", {
+      image: dataUrl,
+      age: state.profile.age,
+      city: state.profile.city,
+    });
+    state.explain = result;
+    state.explainMode = "explore";
+    state.messages = [];
+    saveState();
+    $("#explain-loading").classList.add("hidden");
+    renderExplain();
+  } catch (err) {
+    $("#explain-loading").classList.add("hidden");
+    toast(err.message || "识别失败，请换一张试试");
+  }
+}
+
+function normalizeFactType(type) {
+  return ["史实", "传说", "争议"].includes(type) ? type : "史实";
+}
+
+function renderExplain() {
+  const e = state.explain;
+  if (!e) return;
+  $("#explain-result").classList.remove("hidden");
+  $("#subject").textContent = e.subject || "照片里的发现";
+  const confidence = Number(e.confidence);
+  const pct = Number.isFinite(confidence)
+    ? Math.round(confidence > 1 ? confidence : confidence * 100)
+    : 90;
+  $("#confidence").textContent = `识别置信度 ${pct}%`;
+
+  renderExplainText();
+  $("#facts").innerHTML = (e.facts || [])
+    .map((fact) => {
+      const type = normalizeFactType(fact.type);
+      return `<div class="fact" data-type="${esc(type)}"><span class="fact-badge">${esc(type)}</span><p>${esc(fact.text)}</p></div>`;
+    })
+    .join("");
+  $("#sources").innerHTML = (e.sources || [])
+    .map((s) => `<li><strong>${esc(s.name)}</strong> · ${esc(s.note || "")}</li>`)
+    .join("");
+  $("#task-title").textContent = e.task?.title || "观察并画下它";
+  $("#task-prompt").textContent = e.task?.prompt || "把你看到的细节画下来。";
+  $("#quick-questions").innerHTML = (e.questions || [])
+    .map(
+      (q, index) =>
+        `<button type="button" class="quick-q" data-q-index="${index}">${esc(q)}</button>`,
+    )
+    .join("");
+  updateTaskButton();
+  renderChat();
+  $("#explain-result").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderExplainText() {
+  const e = state.explain;
+  if (!e) return;
+  const text =
+    state.explainMode === "story"
+      ? e.story
+      : state.explainMode === "expert"
+        ? e.expert
+        : e.explore;
+  $("#explain-text").textContent = text || e.explore || e.story || "";
+  $$("#mode-tabs button").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.mode === state.explainMode);
+  });
+}
+
+function updateTaskButton() {
+  const btn = $("#complete-task");
+  const task = state.explain?.task;
+  const done = task && state.doneTasks.some((t) => t.title === task.title);
+  btn.classList.toggle("done", Boolean(done));
+  btn.disabled = Boolean(done);
+  btn.innerHTML = done
+    ? '<svg class="icon"><use href="#i-check"/></svg>已完成 · 徽章已收集'
+    : '<svg class="icon"><use href="#i-check"/></svg>完成任务 · 收集徽章';
+}
+
+function completeTask() {
+  const task = state.explain?.task;
+  if (!task) return;
+  if (state.doneTasks.some((t) => t.title === task.title)) return;
+  const badge = task.badge || "小小发现家";
+  state.doneTasks.push({ title: task.title, badge });
+  if (!state.badges.includes(badge)) state.badges.push(badge);
+  saveState();
+  updateTaskButton();
+  toast(`获得「${badge}」徽章`);
+}
+
+function renderChat() {
+  const chat = $("#chat");
+  chat.innerHTML = state.messages
+    .map((m) => {
+      if (m.role === "user") {
+        return `<div class="bubble user">${esc(m.text)}</div>`;
+      }
+      if (m.typing) {
+        return `<div class="bubble ai typing">行知正在查资料…</div>`;
+      }
+      const type = normalizeFactType(m.type);
+      const source = m.source ? `<span>来源 · ${esc(m.source)}</span>` : "";
+      const followup = m.followup
+        ? `<div style="margin-top:6px;color:var(--muted)">${esc(m.followup)}</div>`
+        : "";
+      return `<div class="bubble ai">${esc(m.text)}<div class="bubble-meta"><span class="fact-badge">${esc(type)}</span>${source}</div>${followup}</div>`;
+    })
+    .join("");
+  chat.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function askQuestion(question) {
+  const q = String(question || "").trim();
+  if (!q || !state.explain) return;
+  state.messages.push({ role: "user", text: q });
+  if (!state.asked.includes(q)) state.asked.push(q);
+  const typing = { role: "ai", typing: true };
+  state.messages.push(typing);
+  renderChat();
+  saveState();
+  try {
+    const res = await api("/api/ask", {
+      question: q,
+      context: `${state.explain.subject || ""}。${state.explain.explore || ""}`,
+      age: state.profile.age,
+    });
+    Object.assign(typing, {
+      typing: false,
+      text: res.answer,
+      type: res.type,
+      source: res.source,
+      followup: res.followup,
+    });
+  } catch {
+    Object.assign(typing, {
+      typing: false,
+      text: "行知暂时没查到，先把这个问题记在“待考证”里。",
+      type: "争议",
+      source: "待考证",
+    });
+  }
+  renderChat();
+  saveState();
+}
+
+async function speakExplain() {
+  const text = state.explain?.[state.explainMode] || state.explain?.explore;
+  if (!text) return;
+  if (currentAudio) {
+    currentAudio.pause();
+    currentAudio = null;
+  }
+  try {
+    const res = await api("/api/tts", { text });
+    if (res?.url) {
+      currentAudio = new Audio(res.url);
+      await currentAudio.play();
+      toast("正在朗读讲解");
+      return;
+    }
+  } catch {
+    /* 使用浏览器语音兜底 */
+  }
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "zh-CN";
+    utterance.rate = 0.95;
+    window.speechSynthesis.speak(utterance);
+    toast("正在朗读讲解");
+  } else {
+    toast("当前环境不支持语音朗读");
+  }
+}
+
+/* ------------------------------ 成长报告 ------------------------------ */
+
+function hasReportInputs() {
+  return Boolean(state.explain || state.doneTasks.length || state.asked.length);
+}
+
+async function buildReport() {
+  if (!hasReportInputs()) {
+    toast("先完成一次探索吧");
+    return;
+  }
+  showLoading("行知正在整理成长报告…", "把今天的问题、任务和徽章连成一条成长线");
+  try {
+    const report = await api("/api/report", {
+      age: state.profile.age,
+      planTitle: state.plan?.title || "",
+      subject: state.explain?.subject || "",
+      questions: state.asked,
+      doneTasks: state.doneTasks.map((t) => t.title),
+      badges: state.badges,
+    });
+    state.report = report;
+    saveState();
+    hideLoading();
+    renderReport();
+    toast("成长报告已生成");
+  } catch (err) {
+    hideLoading();
+    toast(err.message || "生成失败，请重试");
+  }
+}
+
+function renderReport() {
+  if (!state.report) {
+    $("#report-empty").classList.toggle("hidden", hasReportInputs());
+    $("#report-content").classList.add("hidden");
+    $("#build-report").classList.toggle("hidden", !hasReportInputs());
+    return;
+  }
+  const report = state.report;
+  const badges = report.badges?.length ? report.badges : state.badges;
+  $("#report-empty").classList.add("hidden");
+  $("#report-content").classList.remove("hidden");
+  $("#build-report").classList.add("hidden");
+  $("#report-title").textContent = report.title || "今天，你是一位小小发现家";
+  $("#report-summary").textContent = report.summary || "";
+  const stats = [
+    { value: state.doneTasks.length || 0, label: "完成任务" },
+    { value: state.asked.length || 0, label: "提出问题" },
+    { value: badges.length || 0, label: "收集徽章" },
+  ];
+  $("#report-stats").innerHTML = stats
+    .map(
+      (s) =>
+        `<div class="stat"><strong>${esc(s.value)}</strong><span>${esc(s.label)}</span></div>`,
+    )
+    .join("");
+  $("#report-badges").innerHTML = badges
+    .map(
+      (b) =>
+        `<div class="badge-card"><svg class="icon"><use href="#i-spark"/></svg>${esc(b)}</div>`,
+    )
+    .join("");
+  $("#report-knowledge").innerHTML = (report.knowledge || [])
+    .map((k) => `<span>${esc(k)}</span>`)
+    .join("");
+  $("#report-questions").innerHTML = (report.questions || [])
+    .map((q) => `<li>${esc(q)}</li>`)
+    .join("");
+  $("#report-tips").innerHTML = (report.parentTips || [])
+    .map((t) => `<li>${esc(t)}</li>`)
+    .join("");
+  $("#report-next").textContent = report.nextStop || "";
+  $("#report-next").classList.toggle("hidden", !report.nextStop);
+}
+
+async function shareReport() {
+  const report = state.report;
+  if (!report) return;
+  const text = [
+    report.title,
+    report.summary,
+    `徽章：${(report.badges || []).join("、")}`,
+    `今天弄懂了：${(report.knowledge || []).join("、")}`,
+  ].join("\n");
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: "我的行知成长报告", text });
+      return;
+    }
+    await navigator.clipboard.writeText(text);
+    toast("成长报告已复制");
+  } catch {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+    toast("成长报告已复制");
+  }
+}
+
+function restart() {
+  const profile = state.profile;
+  state = structuredClone(defaultState);
+  state.profile = profile;
+  saveState();
+  renderHome();
+  resetCamera();
+  go("home");
+  toast("新的旅程开始了");
+}
+
+/* ------------------------------ 健康检查 ------------------------------ */
+
+async function checkHealth() {
+  try {
+    const res = await fetch("/api/health");
+    const data = await res.json();
+    const pill = $("#status-pill");
+    if (data.live) {
+      pill.classList.add("live");
+      pill.innerHTML = '<span class="dot"></span>百炼在线 · FlyAI 实时';
+    } else {
+      pill.innerHTML = '<span class="dot"></span>演示模式';
+    }
+  } catch {
+    $("#status-pill").innerHTML = '<span class="dot"></span>离线';
+  }
+}
+
+/* ------------------------------ 事件绑定 ------------------------------ */
+
+function bindEvents() {
+  document.addEventListener("click", (event) => {
+    const goBtn = event.target.closest("[data-go]");
+    if (goBtn) {
+      go(goBtn.dataset.go);
+      return;
+    }
+    const chip = event.target.closest("#interest-chips .chip");
+    if (chip) {
+      const value = chip.dataset.interest;
+      const set = new Set(state.profile.interests);
+      if (set.has(value)) set.delete(value);
+      else set.add(value);
+      if (set.size === 0) set.add(value);
+      state.profile.interests = [...set];
+      chip.classList.toggle("is-active");
+      saveState();
+      return;
+    }
+    const cityChip = event.target.closest("#city-chips .chip");
+    if (cityChip) {
+      state.profile.city = cityChip.dataset.city;
+      $$("#city-chips .chip").forEach((c) =>
+        c.classList.toggle("is-active", c === cityChip),
+      );
+      saveState();
+      return;
+    }
+    const dayBtn = event.target.closest("#days-seg button");
+    if (dayBtn) {
+      state.profile.days = Number(dayBtn.dataset.days);
+      $$("#days-seg button").forEach((b) =>
+        b.classList.toggle("is-active", b === dayBtn),
+      );
+      saveState();
+      return;
+    }
+    const modeBtn = event.target.closest("#mode-tabs button");
+    if (modeBtn) {
+      state.explainMode = modeBtn.dataset.mode;
+      renderExplainText();
+      return;
+    }
+    const quick = event.target.closest(".quick-q");
+    if (quick) {
+      const index = Number(quick.dataset.qIndex);
+      const question = state.explain?.questions?.[index];
+      if (question) askQuestion(question);
+    }
+  });
+
+  $("#age").addEventListener("input", (event) => {
+    const age = Number(event.target.value);
+    state.profile.age = age;
+    $("#age-value").textContent = age;
+    updateRange(age);
+    saveState();
+  });
+
+  $("#generate-btn").addEventListener("click", generatePlan);
+  $("#continue-card").addEventListener("click", () => {
+    renderPlan();
+    go("plan");
+  });
+  $("#start-explore").addEventListener("click", () => go("explain"));
+  $("#open-report").addEventListener("click", () => go("report"));
+  $("#sample-photo").addEventListener("click", loadSamplePhoto);
+  $("#photo-change").addEventListener("click", resetCamera);
+  $("#file-input").addEventListener("change", async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const dataUrl = await compressImage(file);
+      showPhoto(dataUrl);
+      await handleExplain(dataUrl);
+    } catch {
+      toast("图片读取失败，请换一张");
+    }
+  });
+  $("#complete-task").addEventListener("click", completeTask);
+  $("#tts-btn").addEventListener("click", speakExplain);
+  $("#ask-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const input = $("#ask-input");
+    const question = input.value;
+    input.value = "";
+    askQuestion(question);
+  });
+  $("#build-report").addEventListener("click", buildReport);
+  $("#share-report").addEventListener("click", shareReport);
+  $("#restart").addEventListener("click", restart);
+}
+
+/* ------------------------------ 启动 ------------------------------ */
+
+function init() {
+  bindEvents();
+  renderHome();
+  checkHealth();
+  if (state.report) renderReport();
+  if (state.explain && state.photo) {
+    $("#photo-preview").src = state.photo;
+    $("#camera-empty").classList.add("hidden");
+    $("#photo-wrap").classList.remove("hidden");
+    renderExplain();
+  }
+}
+
+init();

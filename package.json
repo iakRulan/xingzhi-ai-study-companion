@@ -1,0 +1,14 @@
+{
+  "name": "xingzhi-ai-study-companion",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "行知 · AI 研学伴游 —— 2026 飞猪 AI 旅行创新大赛参赛原型",
+  "scripts": {
+    "start": "node --env-file=.env.local server.mjs",
+    "dev": "node --env-file=.env.local --watch server.mjs"
+  },
+  "dependencies": {
+    "@fly-ai/flyai-cli": "^1.0.16"
+  }
+}

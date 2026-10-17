@@ -1,0 +1,5 @@
+.env.local
+node_modules/
+.DS_Store
+public/assets/trex.jpg
+参赛答卷_行知.md
