@@ -67,14 +67,210 @@ function toast(message) {
   toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
 }
 
-function showLoading(title, sub) {
+function showLoading(title, sub, journeySpec) {
+  const box = $("#loading-box");
+  box.classList.remove("has-journey", "is-done");
+  $(".loading-orbit", box).classList.remove("hidden");
+  $("#loading-sub").classList.remove("hidden");
+  $("#journey-map").classList.add("hidden");
+  $("#journey-steps").classList.add("hidden");
+  $("#journey-slow").classList.add("hidden");
   $("#loading-title").textContent = title || "行知正在准备…";
   $("#loading-sub").textContent = sub || "把真实景点、飞猪商品和孩子的兴趣编排在一起";
   $("#loading-overlay").classList.remove("hidden");
+  if (journeySpec) startJourney(title || "行知正在准备", journeySpec);
 }
 
 function hideLoading() {
+  const j = journey;
+  j.run += 1;
+  j.active = false;
+  j.finishing = false;
+  cancelAnimationFrame(j.raf);
+  j.raf = 0;
   $("#loading-overlay").classList.add("hidden");
+}
+
+// 结果回来后让路线一口气画完、插上旗，再收起遮罩
+function finishLoading() {
+  const j = journey;
+  if (!j.active || document.hidden) {
+    hideLoading();
+    return Promise.resolve();
+  }
+  const run = j.run;
+  const from = j.progress;
+  const start = performance.now();
+  j.finishing = true;
+  j.slow = false;
+  j.slowEl.classList.add("hidden");
+  return new Promise((resolve) => {
+    const tick = (now) => {
+      if (j.run !== run) return resolve();
+      const k = Math.min(1, (now - start) / (240 + 220 * (1 - from)));
+      paintJourney(k < 1 ? from + (1 - from) * (1 - (1 - k) ** 3) : 1);
+      if (k < 1) {
+        j.raf = requestAnimationFrame(tick);
+      } else {
+        j.raf = 0;
+        $("#loading-title").textContent = j.doneText;
+        setTimeout(() => {
+          if (j.run === run) hideLoading();
+          resolve();
+        }, 320);
+      }
+    };
+    j.raf = requestAnimationFrame(tick);
+  });
+}
+
+/* ------------------------------ 生成过程动画 ------------------------------ */
+
+// 一次生成通常要多久（秒）。路线按这个节奏画；实际更慢时只放慢，不假装完成。
+const JOURNEYS = {
+  plan: (profile) => ({
+    expect: 26,
+    done: "路线编排好了，出发",
+    steps: [
+      { title: "读取飞猪实时景点与酒店", caption: `正在查询${profile.city}的真实景点和酒店` },
+      { title: `挑选适合 ${profile.age} 岁的站点`, caption: "按孩子的年龄和兴趣，把站点排成一条顺路的线" },
+      { title: "设计每个站点的探索任务", caption: "找一找、数一数、画一画，让孩子动手动眼" },
+      { title: "写分龄讲解，编排成手册", caption: `同一件展品，${profile.age} 岁有 ${profile.age} 岁的讲法` },
+    ],
+  }),
+  report: ({ asked, doneTasks }) => ({
+    expect: 9,
+    done: "成长报告整理好了",
+    steps: [
+      asked.length
+        ? { title: "回顾今天问过的问题", caption: "把每个“为什么”按类型整理好" }
+        : { title: "回顾今天的发现", caption: "看看今天拍下了什么、读懂了什么" },
+      doneTasks.length
+        ? { title: "整理完成的任务与徽章", caption: "数一数今天收集到的成长印记" }
+        : { title: "整理今天的任务与徽章", caption: "把走过的站点和做过的任务摆在一起" },
+      { title: "提炼今天弄懂的知识", caption: "从讲解和追问里挑出真正记住的" },
+      { title: "写给家长的三条建议", caption: "下一步去哪儿、怎么接着引导" },
+    ],
+  }),
+};
+
+// 路线画到哪里，对应的那一步开始亮起（占全程的比例）
+const JOURNEY_STOPS = [0, 0.2, 0.42, 0.66];
+
+const journey = {
+  run: 0,
+  raf: 0,
+  active: false,
+  finishing: false,
+  progress: 0,
+  slow: false,
+  length: 0,
+  items: [],
+};
+
+function journeyProgress(elapsed, expect) {
+  // 预期时间内匀速画到 94%，之后只慢慢往前挪，等真实结果回来再补完
+  if (elapsed <= expect) return 0.94 * (elapsed / expect);
+  return 0.94 + 0.03 * (1 - Math.exp(-(elapsed - expect) / 20));
+}
+
+function startJourney(title, spec) {
+  const j = journey;
+  const run = ++j.run;
+  cancelAnimationFrame(j.raf);
+  j.active = true;
+  j.finishing = false;
+  j.progress = 0;
+  j.slow = false;
+  j.doneText = spec.done;
+
+  j.box = $("#loading-box");
+  j.box.classList.add("has-journey");
+  $(".loading-orbit", j.box).classList.add("hidden");
+  $("#loading-sub").classList.add("hidden");
+  $("#loading-title").innerHTML = `${esc(title)}<span class="dots"><span>.</span><span>.</span><span>.</span></span>`;
+  $("#journey-map").classList.remove("hidden");
+  $("#journey-steps").classList.remove("hidden");
+
+  const steps = $("#journey-steps");
+  const nodes = $("#journey-nodes");
+  steps.innerHTML = spec.steps
+    .map(
+      (step) => `<li class="journey-step">
+        <span class="step-mark"><svg class="icon"><use href="#i-check"/></svg></span>
+        <div class="step-text"><strong>${esc(step.title)}</strong><p>${esc(step.caption)}</p></div>
+      </li>`,
+    )
+    .join("");
+  nodes.innerHTML = spec.steps
+    .map(
+      () => `<g class="journey-node">
+        <circle class="ring" r="5.5"/>
+        <path class="tick" d="m-2.6 0.2 1.8 1.8 3.4-4"/>
+      </g>`,
+    )
+    .join("");
+
+  j.track = $("#journey-track");
+  j.draw = $("#journey-draw");
+  j.traveler = $("#journey-traveler");
+  j.slowEl = $("#journey-slow");
+  j.length = j.track.getTotalLength();
+  j.draw.style.strokeDasharray = String(j.length);
+
+  const at = (ratio) => j.track.getPointAtLength(j.length * ratio);
+  const place = (el, point) =>
+    el.setAttribute("transform", `translate(${point.x.toFixed(1)} ${point.y.toFixed(1)})`);
+  j.items = spec.steps.map((_, index) => {
+    const node = nodes.children[index];
+    place(node, at(JOURNEY_STOPS[index]));
+    return { step: steps.children[index], node, state: null };
+  });
+  const end = at(1);
+  end.y -= 2;
+  place($("#journey-flag-wrap"), end);
+
+  paintJourney(0);
+  const start = performance.now();
+  const tick = (now) => {
+    if (j.run !== run) return;
+    paintJourney(journeyProgress((now - start) / 1000, spec.expect));
+    j.raf = requestAnimationFrame(tick);
+  };
+  j.raf = requestAnimationFrame(tick);
+}
+
+function paintJourney(p) {
+  const j = journey;
+  j.progress = p;
+  j.draw.style.strokeDashoffset = String(j.length * (1 - p));
+  const at = j.track.getPointAtLength(j.length * p);
+  j.traveler.setAttribute("transform", `translate(${at.x.toFixed(1)} ${at.y.toFixed(1)})`);
+  j.items.forEach((item, index) => {
+    const name =
+      p >= (JOURNEY_STOPS[index + 1] ?? 1)
+        ? "is-done"
+        : p >= JOURNEY_STOPS[index]
+          ? "is-active"
+          : "";
+    if (item.state === name) return;
+    item.state = name;
+    item.step.className = `journey-step ${name}`;
+    item.node.setAttribute("class", `journey-node ${name}`);
+  });
+  const slow = !j.finishing && p >= 0.94 && p < 1;
+  if (slow !== j.slow) {
+    j.slow = slow;
+    j.slowEl.classList.toggle("hidden", !slow);
+  }
+  j.box.classList.toggle("is-done", p >= 1);
+}
+
+// 请求超时或被中断时，给人看得懂的提示
+function errorText(err, fallback) {
+  return err?.name === "TimeoutError" || err?.name === "AbortError"
+    ? "等得太久了，请再试一次"
+    : err?.message || fallback;
 }
 
 async function api(path, body) {
@@ -82,6 +278,8 @@ async function api(path, body) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    // 模型偶发卡住时，不让加载动画一直等下去
+    signal: AbortSignal.timeout ? AbortSignal.timeout(180000) : undefined,
   });
   let data = null;
   try {
@@ -148,7 +346,7 @@ function updateRange(age) {
 }
 
 async function generatePlan() {
-  showLoading("行知正在编排今天的路线…", "读取飞猪实时景点与酒店，再为孩子的兴趣设计任务");
+  showLoading("行知正在编排今天的路线", null, JOURNEYS.plan(state.profile));
   try {
     const plan = await api("/api/plan", {
       age: state.profile.age,
@@ -159,13 +357,13 @@ async function generatePlan() {
     state.plan = plan;
     state.report = null;
     saveState();
+    await finishLoading();
     renderPlan();
-    hideLoading();
     go("plan");
     toast(plan.meta?.ai ? "手册已生成 · 百炼在线" : "手册已生成 · 示例模式");
   } catch (err) {
     hideLoading();
-    toast(err.message || "生成失败，请重试");
+    toast(errorText(err, "生成失败，请重试"));
   }
 }
 
@@ -329,7 +527,7 @@ async function handleExplain(dataUrl) {
     renderExplain();
   } catch (err) {
     $("#explain-loading").classList.add("hidden");
-    toast(err.message || "识别失败，请换一张试试");
+    toast(errorText(err, "识别失败，请换一张试试"));
   }
 }
 
@@ -505,7 +703,7 @@ async function buildReport() {
     toast("先完成一次探索吧");
     return;
   }
-  showLoading("行知正在整理成长报告…", "把今天的问题、任务和徽章连成一条成长线");
+  showLoading("行知正在整理成长报告", null, JOURNEYS.report(state));
   try {
     const report = await api("/api/report", {
       age: state.profile.age,
@@ -517,12 +715,12 @@ async function buildReport() {
     });
     state.report = report;
     saveState();
-    hideLoading();
+    await finishLoading();
     renderReport();
     toast("成长报告已生成");
   } catch (err) {
     hideLoading();
-    toast(err.message || "生成失败，请重试");
+    toast(errorText(err, "生成失败，请重试"));
   }
 }
 

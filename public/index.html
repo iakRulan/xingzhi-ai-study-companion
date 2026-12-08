@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>行知 · AI 研学伴游</title>
-  <link rel="stylesheet" href="/styles.css?v=5">
+  <link rel="stylesheet" href="/styles.css?v=6">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -222,14 +222,53 @@
   </div>
 
   <div class="loading-overlay hidden" id="loading-overlay">
-    <div class="loading-box">
+    <div class="loading-box" id="loading-box">
       <div class="loading-orbit"><span></span></div>
+      <svg class="journey-map hidden" id="journey-map" viewBox="0 0 300 132" aria-hidden="true">
+        <defs>
+          <clipPath id="journey-clip"><rect width="300" height="132" rx="18"/></clipPath>
+          <pattern id="journey-grid" width="14" height="14" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="1" fill="rgba(74, 54, 30, 0.13)"/>
+          </pattern>
+        </defs>
+        <g clip-path="url(#journey-clip)">
+          <rect width="300" height="132" fill="#f5efe1"/>
+          <rect width="300" height="132" fill="url(#journey-grid)"/>
+          <ellipse cx="56" cy="20" rx="54" ry="17" fill="rgba(14, 107, 91, 0.13)"/>
+          <ellipse cx="250" cy="114" rx="62" ry="22" fill="rgba(200, 149, 47, 0.17)"/>
+          <g class="journey-lights" fill="rgba(14, 107, 91, 0.5)">
+            <circle cx="56" cy="66" r="1.6"/>
+            <circle cx="126" cy="104" r="1.6"/>
+            <circle cx="176" cy="22" r="1.6"/>
+            <circle cx="226" cy="70" r="1.6"/>
+            <circle cx="270" cy="100" r="1.6"/>
+          </g>
+          <path class="journey-track" id="journey-track" d="M 24 106 C 62 110, 78 86, 96 68 C 114 50, 132 48, 152 62 C 172 76, 186 96, 208 92 C 230 88, 236 52, 258 38 C 264 34, 270 32, 276 30"/>
+          <path class="journey-draw" id="journey-draw" d="M 24 106 C 62 110, 78 86, 96 68 C 114 50, 132 48, 152 62 C 172 76, 186 96, 208 92 C 230 88, 236 52, 258 38 C 264 34, 270 32, 276 30"/>
+          <g class="journey-nodes" id="journey-nodes"></g>
+          <g class="journey-flag-wrap" id="journey-flag-wrap">
+            <g class="journey-flag">
+              <path class="pole" d="M0 3V-21"/>
+              <path class="pennant" d="M0-21 15-16.5 0-12Z"/>
+            </g>
+          </g>
+          <g class="journey-traveler" id="journey-traveler">
+            <g class="journey-bob">
+              <circle class="halo" r="16"/>
+              <circle class="body" r="11"/>
+              <text class="face" y="4.1">行</text>
+            </g>
+          </g>
+        </g>
+      </svg>
       <strong id="loading-title">行知正在准备…</strong>
+      <ol class="journey-steps hidden" id="journey-steps"></ol>
       <p id="loading-sub">把真实景点、飞猪商品和孩子的兴趣编排在一起</p>
+      <p class="journey-slow hidden" id="journey-slow">比平时慢一点，行知还在认真准备</p>
     </div>
   </div>
 
   <div class="toast" id="toast"></div>
-  <script src="/app.js?v=5"></script>
+  <script src="/app.js?v=6"></script>
 </body>
 </html>
