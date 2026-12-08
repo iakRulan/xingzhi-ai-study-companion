@@ -59,6 +59,17 @@ function safeUrl(url) {
   return typeof url === "string" && /^https:\/\//.test(url) ? url : "";
 }
 
+function stripMd(text) {
+  return String(text ?? "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/(^|\n)#{1,4}\s+/g, "$1");
+}
+
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+}
+
 function toast(message) {
   const el = $("#toast");
   el.textContent = message;
@@ -67,8 +78,10 @@ function toast(message) {
   toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
 }
 
-function showLoading(title, sub, journeySpec) {
+function showLoading(title, sub, journeySpec, abortController = null) {
   const box = $("#loading-box");
+  journey.lastFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (journey.lastFocused) journey.lastFocused.blur();
   box.classList.remove("has-journey", "is-done");
   $(".loading-orbit", box).classList.remove("hidden");
   $("#loading-sub").classList.remove("hidden");
@@ -78,7 +91,8 @@ function showLoading(title, sub, journeySpec) {
   $("#loading-title").textContent = title || "行知正在准备…";
   $("#loading-sub").textContent = sub || "把真实景点、飞猪商品和孩子的兴趣编排在一起";
   $("#loading-overlay").classList.remove("hidden");
-  if (journeySpec) startJourney(title || "行知正在准备", journeySpec);
+  box.focus({ preventScroll: true });
+  if (journeySpec) startJourney(title || "行知正在准备", journeySpec, abortController);
 }
 
 function hideLoading() {
@@ -86,9 +100,24 @@ function hideLoading() {
   j.run += 1;
   j.active = false;
   j.finishing = false;
+  j.abortController = null;
   cancelAnimationFrame(j.raf);
   j.raf = 0;
   $("#loading-overlay").classList.add("hidden");
+  if (j.lastFocused && document.contains(j.lastFocused) && !j.lastFocused.disabled) {
+    j.lastFocused.focus({ preventScroll: true });
+  }
+  j.lastFocused = null;
+}
+
+function cancelJourney() {
+  const j = journey;
+  if (!j.active || j.finishing) return;
+  j.userCancelled = true;
+  const ctrl = j.abortController;
+  hideLoading();
+  ctrl?.abort();
+  toast("已取消生成");
 }
 
 // 结果回来后让路线一口气画完、插上旗，再收起遮罩
@@ -98,12 +127,26 @@ function finishLoading() {
     hideLoading();
     return Promise.resolve();
   }
-  const run = j.run;
+  cancelAnimationFrame(j.raf);
+  j.raf = 0;
+  const run = ++j.run;
   const from = j.progress;
   const start = performance.now();
   j.finishing = true;
   j.slow = false;
   j.slowEl.classList.add("hidden");
+
+  if (prefersReducedMotion()) {
+    paintJourney(1);
+    $("#loading-title").textContent = j.doneText;
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        if (j.run === run) hideLoading();
+        resolve();
+      }, 550);
+    });
+  }
+
   return new Promise((resolve) => {
     const tick = (now) => {
       if (j.run !== run) return resolve();
@@ -117,7 +160,7 @@ function finishLoading() {
         setTimeout(() => {
           if (j.run === run) hideLoading();
           resolve();
-        }, 320);
+        }, 700);
       }
     };
     j.raf = requestAnimationFrame(tick);
@@ -129,17 +172,17 @@ function finishLoading() {
 // 一次生成通常要多久（秒）。路线按这个节奏画；实际更慢时只放慢，不假装完成。
 const JOURNEYS = {
   plan: (profile) => ({
-    expect: 26,
+    expect: 21,
     done: "路线编排好了，出发",
     steps: [
       { title: "读取飞猪实时景点与酒店", caption: `正在查询${profile.city}的真实景点和酒店` },
       { title: `挑选适合 ${profile.age} 岁的站点`, caption: "按孩子的年龄和兴趣，把站点排成一条顺路的线" },
       { title: "设计每个站点的探索任务", caption: "找一找、数一数、画一画，让孩子动手动眼" },
-      { title: "写分龄讲解，编排成手册", caption: `同一件展品，${profile.age} 岁有 ${profile.age} 岁的讲法` },
+      { title: "整理贴士与住宿，编排成手册", caption: "串起游览节奏、行前贴士和就近酒店" },
     ],
   }),
   report: ({ asked, doneTasks }) => ({
-    expect: 9,
+    expect: 7.5,
     done: "成长报告整理好了",
     steps: [
       asked.length
@@ -155,13 +198,16 @@ const JOURNEYS = {
 };
 
 // 路线画到哪里，对应的那一步开始亮起（占全程的比例）
-const JOURNEY_STOPS = [0, 0.2, 0.42, 0.66];
+const JOURNEY_STOPS = [0, 0.18, 0.38, 0.6];
 
 const journey = {
   run: 0,
   raf: 0,
   active: false,
   finishing: false,
+  userCancelled: false,
+  abortController: null,
+  lastFocused: null,
   progress: 0,
   slow: false,
   length: 0,
@@ -174,12 +220,14 @@ function journeyProgress(elapsed, expect) {
   return 0.94 + 0.03 * (1 - Math.exp(-(elapsed - expect) / 20));
 }
 
-function startJourney(title, spec) {
+function startJourney(title, spec, abortController = null) {
   const j = journey;
   const run = ++j.run;
   cancelAnimationFrame(j.raf);
   j.active = true;
   j.finishing = false;
+  j.userCancelled = false;
+  j.abortController = abortController;
   j.progress = 0;
   j.slow = false;
   j.doneText = spec.done;
@@ -188,7 +236,7 @@ function startJourney(title, spec) {
   j.box.classList.add("has-journey");
   $(".loading-orbit", j.box).classList.add("hidden");
   $("#loading-sub").classList.add("hidden");
-  $("#loading-title").innerHTML = `${esc(title)}<span class="dots"><span>.</span><span>.</span><span>.</span></span>`;
+  $("#loading-title").innerHTML = `${esc(title)}<span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>`;
   $("#journey-map").classList.remove("hidden");
   $("#journey-steps").classList.remove("hidden");
 
@@ -227,14 +275,23 @@ function startJourney(title, spec) {
     return { step: steps.children[index], node, state: null };
   });
   const end = at(1);
-  end.y -= 2;
-  place($("#journey-flag-wrap"), end);
+  const endDot = $("#journey-end");
+  if (endDot) {
+    endDot.setAttribute("cx", end.x.toFixed(1));
+    endDot.setAttribute("cy", end.y.toFixed(1));
+  }
+  place($("#journey-flag-wrap"), { x: end.x, y: end.y - 2 });
 
   paintJourney(0);
   const start = performance.now();
+  const reduced = prefersReducedMotion();
+  let lastPaint = 0;
   const tick = (now) => {
-    if (j.run !== run) return;
-    paintJourney(journeyProgress((now - start) / 1000, spec.expect));
+    if (j.run !== run || j.finishing) return;
+    if (!reduced || now - lastPaint >= 250) {
+      lastPaint = now;
+      paintJourney(journeyProgress((now - start) / 1000, spec.expect));
+    }
     j.raf = requestAnimationFrame(tick);
   };
   j.raf = requestAnimationFrame(tick);
@@ -247,16 +304,22 @@ function paintJourney(p) {
   const at = j.track.getPointAtLength(j.length * p);
   j.traveler.setAttribute("transform", `translate(${at.x.toFixed(1)} ${at.y.toFixed(1)})`);
   j.items.forEach((item, index) => {
-    const name =
-      p >= (JOURNEY_STOPS[index + 1] ?? 1)
-        ? "is-done"
-        : p >= JOURNEY_STOPS[index]
-          ? "is-active"
-          : "";
+    const doneAt = JOURNEY_STOPS[index + 1] ?? 1;
+    let name;
+    if (p >= doneAt) {
+      name = "is-done";
+    } else if (j.finishing) {
+      // 补完冲刺阶段不再临时展开未经过步骤的副标题，减少高度闪烁
+      name = item.state === "is-active" ? "is-active" : "";
+    } else if (p >= JOURNEY_STOPS[index]) {
+      name = "is-active";
+    } else {
+      name = "";
+    }
     if (item.state === name) return;
     item.state = name;
-    item.step.className = `journey-step ${name}`;
-    item.node.setAttribute("class", `journey-node ${name}`);
+    item.step.className = `journey-step ${name}`.trim();
+    item.node.setAttribute("class", `journey-node ${name}`.trim());
   });
   const slow = !j.finishing && p >= 0.94 && p < 1;
   if (slow !== j.slow) {
@@ -273,22 +336,42 @@ function errorText(err, fallback) {
     : err?.message || fallback;
 }
 
-async function api(path, body) {
-  const res = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    // 模型偶发卡住时，不让加载动画一直等下去
-    signal: AbortSignal.timeout ? AbortSignal.timeout(180000) : undefined,
-  });
-  let data = null;
-  try {
-    data = await res.json();
-  } catch {
-    data = null;
+async function api(path, body, { timeoutMs = 90000, signal: externalSignal } = {}) {
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort(externalSignal.reason);
+    else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
   }
-  if (!res.ok) throw new Error(data?.error || `请求失败（${res.status}）`);
-  return data;
+  const timer = setTimeout(() => {
+    const timeoutErr = new Error("Request timed out");
+    timeoutErr.name = "TimeoutError";
+    controller.abort(timeoutErr);
+  }, timeoutMs);
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (!res.ok) throw new Error(data?.error || `请求失败（${res.status}）`);
+    return data;
+  } catch (err) {
+    if (controller.signal.aborted && controller.signal.reason?.name === "TimeoutError") {
+      throw controller.signal.reason;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
+  }
 }
 
 /* ------------------------------ 导航 ------------------------------ */
@@ -346,24 +429,34 @@ function updateRange(age) {
 }
 
 async function generatePlan() {
-  showLoading("行知正在编排今天的路线", null, JOURNEYS.plan(state.profile));
+  if (journey.active) return;
+  const btn = $("#generate-btn");
+  btn.disabled = true;
+  const controller = new AbortController();
+  showLoading("行知正在编排今天的路线", null, JOURNEYS.plan(state.profile), controller);
   try {
-    const plan = await api("/api/plan", {
-      age: state.profile.age,
-      interests: state.profile.interests,
-      city: state.profile.city,
-      days: state.profile.days,
-    });
+    const plan = await api(
+      "/api/plan",
+      {
+        age: state.profile.age,
+        interests: state.profile.interests,
+        city: state.profile.city,
+        days: state.profile.days,
+      },
+      { timeoutMs: 105000, signal: controller.signal },
+    );
     state.plan = plan;
     state.report = null;
     saveState();
     await finishLoading();
-    renderPlan();
     go("plan");
     toast(plan.meta?.ai ? "手册已生成 · 百炼在线" : "手册已生成 · 示例模式");
   } catch (err) {
+    if (journey.userCancelled) return;
     hideLoading();
     toast(errorText(err, "生成失败，请重试"));
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -514,11 +607,15 @@ async function handleExplain(dataUrl) {
   $("#explain-loading").classList.remove("hidden");
   $("#explain-result").classList.add("hidden");
   try {
-    const result = await api("/api/explain", {
-      image: dataUrl,
-      age: state.profile.age,
-      city: state.profile.city,
-    });
+    const result = await api(
+      "/api/explain",
+      {
+        image: dataUrl,
+        age: state.profile.age,
+        city: state.profile.city,
+      },
+      { timeoutMs: 95000 },
+    );
     state.explain = result;
     state.explainMode = "explore";
     state.messages = [];
@@ -578,7 +675,7 @@ function renderExplainText() {
       : state.explainMode === "expert"
         ? e.expert
         : e.explore;
-  $("#explain-text").textContent = text || e.explore || e.story || "";
+  $("#explain-text").textContent = stripMd(text || e.explore || e.story || "");
   $$("#mode-tabs button").forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.mode === state.explainMode);
   });
@@ -620,9 +717,9 @@ function renderChat() {
       const type = normalizeFactType(m.type);
       const source = m.source ? `<span>来源 · ${esc(m.source)}</span>` : "";
       const followup = m.followup
-        ? `<div style="margin-top:6px;color:var(--muted)">${esc(m.followup)}</div>`
+        ? `<div style="margin-top:6px;color:var(--muted)">${esc(stripMd(m.followup))}</div>`
         : "";
-      return `<div class="bubble ai">${esc(m.text)}<div class="bubble-meta"><span class="fact-badge">${esc(type)}</span>${source}</div>${followup}</div>`;
+      return `<div class="bubble ai">${esc(stripMd(m.text))}<div class="bubble-meta"><span class="fact-badge">${esc(type)}</span>${source}</div>${followup}</div>`;
     })
     .join("");
   chat.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -638,11 +735,15 @@ async function askQuestion(question) {
   renderChat();
   saveState();
   try {
-    const res = await api("/api/ask", {
-      question: q,
-      context: `${state.explain.subject || ""}。${state.explain.explore || ""}`,
-      age: state.profile.age,
-    });
+    const res = await api(
+      "/api/ask",
+      {
+        question: q,
+        context: `${state.explain.subject || ""}。${state.explain.explore || ""}`,
+        age: state.profile.age,
+      },
+      { timeoutMs: 65000 },
+    );
     Object.assign(typing, {
       typing: false,
       text: res.answer,
@@ -670,7 +771,7 @@ async function speakExplain() {
     currentAudio = null;
   }
   try {
-    const res = await api("/api/tts", { text });
+    const res = await api("/api/tts", { text }, { timeoutMs: 20000 });
     if (res?.url) {
       currentAudio = new Audio(res.url);
       await currentAudio.play();
@@ -699,45 +800,57 @@ function hasReportInputs() {
 }
 
 async function buildReport() {
+  if (journey.active) return;
   if (!hasReportInputs()) {
     toast("先完成一次探索吧");
     return;
   }
-  showLoading("行知正在整理成长报告", null, JOURNEYS.report(state));
+  const btn = $("#build-report");
+  btn.disabled = true;
+  const controller = new AbortController();
+  showLoading("行知正在整理成长报告", null, JOURNEYS.report(state), controller);
   try {
-    const report = await api("/api/report", {
-      age: state.profile.age,
-      planTitle: state.plan?.title || "",
-      subject: state.explain?.subject || "",
-      questions: state.asked,
-      doneTasks: state.doneTasks.map((t) => t.title),
-      badges: state.badges,
-    });
+    const report = await api(
+      "/api/report",
+      {
+        age: state.profile.age,
+        planTitle: state.plan?.title || "",
+        subject: state.explain?.subject || "",
+        questions: state.asked,
+        doneTasks: state.doneTasks.map((t) => t.title),
+        badges: state.badges,
+      },
+      { timeoutMs: 75000, signal: controller.signal },
+    );
     state.report = report;
     saveState();
     await finishLoading();
     renderReport();
     toast("成长报告已生成");
   } catch (err) {
+    if (journey.userCancelled) return;
     hideLoading();
     toast(errorText(err, "生成失败，请重试"));
+  } finally {
+    btn.disabled = false;
   }
 }
 
 function renderReport() {
   if (!state.report) {
     $("#report-empty").classList.toggle("hidden", hasReportInputs());
+    $("#report-ready").classList.toggle("hidden", !hasReportInputs());
     $("#report-content").classList.add("hidden");
-    $("#build-report").classList.toggle("hidden", !hasReportInputs());
     return;
   }
   const report = state.report;
   const badges = report.badges?.length ? report.badges : state.badges;
+  const questions = Array.isArray(report.questions) ? report.questions.filter(Boolean) : [];
   $("#report-empty").classList.add("hidden");
+  $("#report-ready").classList.add("hidden");
   $("#report-content").classList.remove("hidden");
-  $("#build-report").classList.add("hidden");
   $("#report-title").textContent = report.title || "今天，你是一位小小发现家";
-  $("#report-summary").textContent = report.summary || "";
+  $("#report-summary").textContent = stripMd(report.summary || "");
   const stats = [
     { value: state.doneTasks.length || 0, label: "完成任务" },
     { value: state.asked.length || 0, label: "提出问题" },
@@ -758,13 +871,14 @@ function renderReport() {
   $("#report-knowledge").innerHTML = (report.knowledge || [])
     .map((k) => `<span>${esc(k)}</span>`)
     .join("");
-  $("#report-questions").innerHTML = (report.questions || [])
+  $("#report-questions-card").classList.toggle("hidden", questions.length === 0);
+  $("#report-questions").innerHTML = questions
     .map((q) => `<li>${esc(q)}</li>`)
     .join("");
   $("#report-tips").innerHTML = (report.parentTips || [])
-    .map((t) => `<li>${esc(t)}</li>`)
+    .map((t) => `<li>${esc(stripMd(t))}</li>`)
     .join("");
-  $("#report-next").textContent = report.nextStop || "";
+  $("#report-next").textContent = stripMd(report.nextStop || "");
   $("#report-next").classList.toggle("hidden", !report.nextStop);
 }
 
@@ -918,8 +1032,14 @@ function bindEvents() {
     askQuestion(question);
   });
   $("#build-report").addEventListener("click", buildReport);
+  $("#journey-cancel").addEventListener("click", cancelJourney);
   $("#share-report").addEventListener("click", shareReport);
   $("#restart").addEventListener("click", restart);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && journey.active && journey.slow && !journey.finishing) {
+      cancelJourney();
+    }
+  });
 }
 
 /* ------------------------------ 启动 ------------------------------ */

@@ -12,7 +12,7 @@ import {
   synthesize,
   sampleExplanation,
 } from "./lib/bailian.mjs";
-import { searchPoi, searchHotel, pickPoisByRole } from "./lib/flyai.mjs";
+import { searchPoi, searchHotel, pickPoisByRole, getCityPoiQueries } from "./lib/flyai.mjs";
 import {
   DEMO_PLAN,
   DEMO_REPORT,
@@ -24,6 +24,89 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "public");
 const PORT = Number(process.env.PORT || 8787);
 const MAX_BODY = 15 * 1024 * 1024;
+const RATE_LIMIT_DISABLED = process.env.RATE_LIMIT_DISABLED === "1";
+const MAX_HOURLY_AI_REQUESTS = Math.max(20, Number(process.env.MAX_HOURLY_AI_REQUESTS) || 300);
+
+// 轻量级内存限流与并发保护，避免公开服务被刷爆百炼免费额度
+const ROUTE_LIMITS = {
+  "/api/plan": { windowMs: 10 * 60 * 1000, max: 8, concurrent: 2 },
+  "/api/explain": { windowMs: 10 * 60 * 1000, max: 12, concurrent: 2 },
+  "/api/ask": { windowMs: 5 * 60 * 1000, max: 20, concurrent: 3 },
+  "/api/report": { windowMs: 10 * 60 * 1000, max: 10, concurrent: 2 },
+  "/api/tts": { windowMs: 5 * 60 * 1000, max: 20, concurrent: 2 },
+};
+
+const ipBuckets = new Map();
+const ipConcurrent = new Map();
+const globalHits = [];
+
+function getClientIp(req) {
+  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  return forwarded || req.socket?.remoteAddress || "unknown";
+}
+
+function acquireRateLimit(req, pathname) {
+  if (RATE_LIMIT_DISABLED) return { ok: true, release: () => {} };
+  const rule = ROUTE_LIMITS[pathname];
+  if (!rule) return { ok: true, release: () => {} };
+
+  const now = Date.now();
+  const hourAgo = now - 60 * 60 * 1000;
+  while (globalHits.length && globalHits[0] < hourAgo) globalHits.shift();
+  if (globalHits.length >= MAX_HOURLY_AI_REQUESTS) {
+    return {
+      ok: false,
+      retryAfter: Math.max(10, Math.ceil((globalHits[0] + 60 * 60 * 1000 - now) / 1000)),
+      error: "当前体验人数较多，请稍后再试",
+    };
+  }
+
+  const ip = getClientIp(req);
+  const key = `${ip}:${pathname}`;
+  const active = ipConcurrent.get(key) || 0;
+  if (active >= rule.concurrent) {
+    return {
+      ok: false,
+      retryAfter: 5,
+      error: "上一条请求还在处理中，请稍候片刻",
+    };
+  }
+
+  const list = (ipBuckets.get(key) || []).filter((ts) => now - ts < rule.windowMs);
+  if (list.length >= rule.max) {
+    ipBuckets.set(key, list);
+    return {
+      ok: false,
+      retryAfter: Math.max(5, Math.ceil((list[0] + rule.windowMs - now) / 1000)),
+      error: "请求有点频繁，休息一会儿再试吧",
+    };
+  }
+
+  list.push(now);
+  ipBuckets.set(key, list);
+  globalHits.push(now);
+  ipConcurrent.set(key, active + 1);
+  let released = false;
+  return {
+    ok: true,
+    release: () => {
+      if (released) return;
+      released = true;
+      const cur = (ipConcurrent.get(key) || 1) - 1;
+      if (cur <= 0) ipConcurrent.delete(key);
+      else ipConcurrent.set(key, cur);
+    },
+  };
+}
+
+setInterval(() => {
+  const cutoff = Date.now() - 15 * 60 * 1000;
+  for (const [key, list] of ipBuckets) {
+    const fresh = list.filter((ts) => ts > cutoff);
+    if (fresh.length) ipBuckets.set(key, fresh);
+    else ipBuckets.delete(key);
+  }
+}, 5 * 60 * 1000).unref();
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -131,33 +214,33 @@ async function buildPlan(body) {
   const city = String(body.city || "杭州");
   const days = Number(body.days) || 1;
 
-  const [natureRes, lakeRes, museumRes, hotelRes] = await Promise.all([
-    searchPoi(city, "浙江自然博物院"),
-    searchPoi(city, "西湖"),
-    searchPoi(city, "博物馆"),
+  const queries = getCityPoiQueries(city);
+  const [poiRes1, poiRes2, poiRes3, hotelRes] = await Promise.all([
+    searchPoi(city, queries[0]),
+    searchPoi(city, queries[1]),
+    searchPoi(city, queries[2]),
     searchHotel(city, { stars: "4", maxPrice: 600 }),
   ]);
-  const pois = pickPoisByRole([
-    ...natureRes.items,
-    ...lakeRes.items,
-    ...museumRes.items,
-  ]);
+  const poiGroups = [poiRes1.items, poiRes2.items, poiRes3.items];
+  const pois = pickPoisByRole(poiGroups.flat(), city, poiGroups);
   const hotel =
-    hotelRes.items.find((h) => h.name.includes("和颐至尚")) ||
-    hotelRes.items[0] ||
-    REAL_HOTEL;
+    city === "杭州"
+      ? hotelRes.items.find((h) => h.name.includes("和颐至尚")) ||
+        hotelRes.items[0] ||
+        REAL_HOTEL
+      : hotelRes.items[0] || null;
 
   const meta = {
     ai: isLive(),
     flyai:
-      natureRes.source === "live" &&
-      lakeRes.source === "live" &&
-      museumRes.source === "live"
+      poiRes1.source === "live" &&
+      poiRes2.source === "live" &&
+      poiRes3.source === "live"
         ? "live"
         : "fallback",
   };
 
-  if (isLive()) {
+  if (isLive() && pois.length > 0) {
     try {
       const generated = await planWithModel({
         age,
@@ -176,20 +259,22 @@ async function buildPlan(body) {
       return {
         ...generated,
         stops,
-        hotel: { ...hotel, ...(generated.hotel || {}) },
+        hotel: hotel ? { ...hotel, ...(generated.hotel || {}) } : null,
         meta,
       };
     } catch (err) {
       console.warn("[plan] 模型规划失败，使用本地行程:", err.message);
+      meta.ai = false;
       meta.fallbackReason = String(err.message || err).slice(0, 200);
     }
   }
 
   const fallback = structuredClone(DEMO_PLAN);
   fallback.stops = fallback.stops.map((stop, index) =>
-    attachInventory(stop, pois, index),
+    attachInventory(stop, pois.length ? pois : Object.values(REAL_POIS), index),
   );
   fallback.hotel = hotel || REAL_HOTEL;
+  meta.ai = false;
   return { ...fallback, meta };
 }
 
@@ -245,11 +330,27 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   const pathname = decodeURIComponent(url.pathname);
 
+  let releaseLimit = () => {};
   try {
+    if (req.method === "POST" && ROUTE_LIMITS[pathname]) {
+      const limit = acquireRateLimit(req, pathname);
+      if (!limit.ok) {
+        res.writeHead(429, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Retry-After": String(limit.retryAfter || 10),
+        });
+        res.end(JSON.stringify({ error: limit.error }));
+        return;
+      }
+      releaseLimit = limit.release;
+    }
+
     if (pathname === "/api/health" && req.method === "GET") {
       sendJSON(res, 200, {
         live: isLive(),
         flyai: true,
+        rateLimit: !RATE_LIMIT_DISABLED,
         models: {
           chat: process.env.BAILIAN_CHAT_MODEL || "qwen3.8-max",
           vision: process.env.BAILIAN_VL_MODEL || "qwen3-vl-plus",
@@ -348,7 +449,7 @@ const server = http.createServer(async (req, res) => {
           });
           sendJSON(res, 200, {
             ...result,
-            questions: questions.length ? questions : result.questions,
+            questions,
             meta: { ai: true },
           });
           return;
@@ -359,7 +460,7 @@ const server = http.createServer(async (req, res) => {
       sendJSON(res, 200, {
         ...structuredClone(DEMO_REPORT),
         badges: badges.length ? badges : DEMO_REPORT.badges,
-        questions: questions.length ? questions : DEMO_REPORT.questions,
+        questions,
         summary: `你完成了 ${doneTasks.length} 个探索任务，提出了 ${questions.length} 个问题，还拿到了 ${badges.length || 3} 枚徽章。你把恐龙、叶子和水晶杯连成了一条自己的知识线。`,
         meta: { ai: false },
       });
@@ -393,6 +494,7 @@ const server = http.createServer(async (req, res) => {
     console.error("[server]", err);
     sendJSON(res, 500, { error: String(err.message || err) });
   } finally {
+    releaseLimit();
     const ms = Date.now() - started;
     console.log(`${req.method} ${pathname} ${res.statusCode} ${ms}ms`);
   }

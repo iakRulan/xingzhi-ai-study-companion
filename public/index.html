@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>行知 · AI 研学伴游</title>
-  <link rel="stylesheet" href="/styles.css?v=6">
+  <link rel="stylesheet" href="/styles.css?v=7">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -49,7 +49,12 @@
             <div class="field">
               <div class="field-head"><label>孩子几岁</label><div class="age-value"><strong id="age-value">7</strong><span>岁</span></div></div>
               <input type="range" id="age" min="4" max="15" value="7" step="1">
-              <div class="range-scale"><span>4</span><span>7</span><span>10</span><span>15</span></div>
+              <div class="range-scale">
+                <span style="--pct: 0">4</span>
+                <span style="--pct: 0.2727">7</span>
+                <span style="--pct: 0.5455">10</span>
+                <span style="--pct: 1">15</span>
+              </div>
             </div>
 
             <div class="field">
@@ -146,7 +151,7 @@
               <div><span class="eyebrow">AI 识别</span><h3 id="subject"></h3></div>
               <span class="confidence" id="confidence"></span>
             </div>
-            <div class="mode-tabs" id="mode-tabs">
+            <div class="mode-tabs segmented" id="mode-tabs">
               <button type="button" data-mode="story">故事版</button>
               <button type="button" data-mode="explore" class="is-active">探索版</button>
               <button type="button" data-mode="expert">专业版</button>
@@ -197,19 +202,23 @@
             <button class="ghost-btn" data-go="explain">先去发现点什么</button>
           </div>
 
+          <div class="empty-card hidden" id="report-ready">
+            <div class="empty-art"><svg class="icon"><use href="#i-sprout"/></svg></div>
+            <p>今天的发现已经记下来了，整理成一份给家长的成长报告吧。</p>
+            <button class="primary-btn" id="build-report"><svg class="icon"><use href="#i-spark"/></svg>生成本次成长报告</button>
+          </div>
+
           <div id="report-content" class="hidden">
             <div class="stats" id="report-stats"></div>
             <p class="report-summary" id="report-summary"></p>
             <div class="badge-grid" id="report-badges"></div>
             <div class="card"><h4>今天弄懂了</h4><div class="tags" id="report-knowledge"></div></div>
-            <div class="card"><h4>你问过的问题</h4><ul class="report-list" id="report-questions"></ul></div>
+            <div class="card" id="report-questions-card"><h4>你问过的问题</h4><ul class="report-list" id="report-questions"></ul></div>
             <div class="card"><h4>给家长的三条建议</h4><ul class="report-list" id="report-tips"></ul></div>
             <div class="next-stop" id="report-next"></div>
             <button class="primary-btn" id="share-report"><svg class="icon"><use href="#i-spark"/></svg>分享这份成长</button>
             <button class="ghost-btn" id="restart">再走一条新线路</button>
           </div>
-
-          <button class="ghost-btn hidden" id="build-report">生成本次成长报告</button>
         </section>
       </main>
 
@@ -221,8 +230,8 @@
     </div>
   </div>
 
-  <div class="loading-overlay hidden" id="loading-overlay">
-    <div class="loading-box" id="loading-box">
+  <div class="loading-overlay hidden" id="loading-overlay" role="dialog" aria-modal="true" aria-labelledby="loading-title" aria-busy="true">
+    <div class="loading-box" id="loading-box" tabindex="-1">
       <div class="loading-orbit"><span></span></div>
       <svg class="journey-map hidden" id="journey-map" viewBox="0 0 300 132" aria-hidden="true">
         <defs>
@@ -246,6 +255,7 @@
           <path class="journey-track" id="journey-track" d="M 24 106 C 62 110, 78 86, 96 68 C 114 50, 132 48, 152 62 C 172 76, 186 96, 208 92 C 230 88, 236 52, 258 38 C 264 34, 270 32, 276 30"/>
           <path class="journey-draw" id="journey-draw" d="M 24 106 C 62 110, 78 86, 96 68 C 114 50, 132 48, 152 62 C 172 76, 186 96, 208 92 C 230 88, 236 52, 258 38 C 264 34, 270 32, 276 30"/>
           <g class="journey-nodes" id="journey-nodes"></g>
+          <circle class="journey-end" id="journey-end" r="4"/>
           <g class="journey-flag-wrap" id="journey-flag-wrap">
             <g class="journey-flag">
               <path class="pole" d="M0 3V-21"/>
@@ -261,14 +271,17 @@
           </g>
         </g>
       </svg>
-      <strong id="loading-title">行知正在准备…</strong>
+      <strong id="loading-title" aria-live="polite">行知正在准备…</strong>
       <ol class="journey-steps hidden" id="journey-steps"></ol>
       <p id="loading-sub">把真实景点、飞猪商品和孩子的兴趣编排在一起</p>
-      <p class="journey-slow hidden" id="journey-slow">比平时慢一点，行知还在认真准备</p>
+      <div class="journey-slow hidden" id="journey-slow">
+        <span>比平时慢一点，行知还在认真准备</span>
+        <button type="button" class="journey-cancel" id="journey-cancel">先取消</button>
+      </div>
     </div>
   </div>
 
   <div class="toast" id="toast"></div>
-  <script src="/app.js?v=6"></script>
+  <script src="/app.js?v=7"></script>
 </body>
 </html>
