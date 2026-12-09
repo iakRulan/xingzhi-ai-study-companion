@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>行知 · AI 研学伴游</title>
-  <link rel="stylesheet" href="/styles.css?v=7">
+  <link rel="stylesheet" href="/styles.css?v=8">
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -30,7 +30,7 @@
           <span class="brand-mark">行</span>
           <div class="brand-text"><strong>行知</strong><small>AI 研学伴游</small></div>
         </div>
-        <div class="status-pill" id="status-pill"><span class="dot"></span>连接中…</div>
+        <div class="status-pill is-connecting" id="status-pill"><span class="dot"></span>连接中…</div>
       </header>
 
       <main id="app-main">
@@ -137,13 +137,60 @@
             </div>
             <div class="photo-wrap hidden" id="photo-wrap">
               <img id="photo-preview" alt="待讲解的照片">
+              <div class="photo-scan-fx" aria-hidden="true">
+                <span class="photo-scan-beam"></span>
+                <span class="photo-scan-corners"></span>
+                <span class="photo-scan-tag"><i class="scan-dot"></i>行知识别中</span>
+              </div>
               <button class="photo-change" id="photo-change"><svg class="icon"><use href="#i-refresh"/></svg>换一张</button>
             </div>
           </div>
 
-          <div class="loading-card hidden" id="explain-loading">
-            <div class="loading-orbit"><span></span></div>
-            <div><strong>行知正在认真看…</strong><p>识别主体、查资料、组织成分龄讲解</p></div>
+          <div class="explain-loading hidden" id="explain-loading" role="status" aria-live="polite" aria-busy="true">
+            <svg class="explain-stage" id="explain-stage" viewBox="0 0 300 102" aria-hidden="true">
+              <defs>
+                <clipPath id="explain-clip"><rect width="300" height="102" rx="16"/></clipPath>
+                <pattern id="explain-grid" width="14" height="14" patternUnits="userSpaceOnUse">
+                  <circle cx="1" cy="1" r="1" fill="rgba(74, 54, 30, 0.12)"/>
+                </pattern>
+              </defs>
+              <g clip-path="url(#explain-clip)">
+                <rect width="300" height="102" fill="#f5efe1"/>
+                <rect width="300" height="102" fill="url(#explain-grid)"/>
+                <ellipse cx="48" cy="18" rx="48" ry="15" fill="rgba(14, 107, 91, 0.12)"/>
+                <ellipse cx="252" cy="88" rx="54" ry="18" fill="rgba(200, 149, 47, 0.16)"/>
+                <g class="journey-lights" fill="rgba(14, 107, 91, 0.45)">
+                  <circle cx="62" cy="24" r="1.5"/>
+                  <circle cx="136" cy="84" r="1.5"/>
+                  <circle cx="192" cy="20" r="1.5"/>
+                  <circle cx="246" cy="68" r="1.5"/>
+                </g>
+                <path class="journey-track" id="explain-track" d="M 28 70 C 66 74, 84 36, 122 36 C 160 36, 174 68, 212 64 C 242 60, 254 40, 272 34"/>
+                <path class="journey-draw" id="explain-draw" d="M 28 70 C 66 74, 84 36, 122 36 C 160 36, 174 68, 212 64 C 242 60, 254 40, 272 34"/>
+                <g class="journey-nodes" id="explain-nodes"></g>
+                <circle class="journey-end" id="explain-end" r="4"/>
+                <g class="explain-badge-wrap" id="explain-badge-wrap">
+                  <g class="explain-badge">
+                    <circle class="badge-bg" r="11"/>
+                    <path class="badge-spark" d="M0-6.2 1.7-1.7 6.2 0 1.7 1.7 0 6.2-1.7 1.7-6.2 0-1.7-1.7Z"/>
+                  </g>
+                </g>
+                <g class="journey-traveler" id="explain-traveler">
+                  <g class="journey-bob">
+                    <circle class="halo" r="16"/>
+                    <path class="lens-handle" d="M 7.5 7.5 L 14.5 14.5"/>
+                    <circle class="body" r="10.5"/>
+                    <text class="face" y="3.9">行</text>
+                  </g>
+                </g>
+              </g>
+            </svg>
+            <strong class="explain-load-title" id="explain-load-title">行知正在仔细观察</strong>
+            <ol class="journey-steps" id="explain-steps"></ol>
+            <div class="journey-slow hidden" id="explain-slow">
+              <span>比平时慢一点，行知还在仔细核对资料</span>
+              <button type="button" class="journey-cancel" id="explain-cancel">先取消</button>
+            </div>
           </div>
 
           <div id="explain-result" class="hidden">
@@ -157,7 +204,7 @@
               <button type="button" data-mode="expert">专业版</button>
             </div>
             <p class="explain-text" id="explain-text"></p>
-            <button class="tts-btn" id="tts-btn"><svg class="icon"><use href="#i-sound"/></svg>朗读讲解</button>
+            <button type="button" class="tts-btn" id="tts-btn"><svg class="icon"><use href="#i-sound"/></svg><span>朗读讲解</span></button>
 
             <div class="facts" id="facts"></div>
             <details class="sources">
@@ -282,6 +329,6 @@
   </div>
 
   <div class="toast" id="toast"></div>
-  <script src="/app.js?v=7"></script>
+  <script src="/app.js?v=8"></script>
 </body>
 </html>

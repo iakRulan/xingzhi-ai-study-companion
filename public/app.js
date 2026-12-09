@@ -16,6 +16,11 @@ const defaultState = {
 let state = loadState();
 let currentAudio = null;
 let toastTimer = null;
+let askInFlight = false;
+let sampleLoading = false;
+let ttsState = "idle";
+let ttsRun = 0;
+let ttsAbortController = null;
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -29,6 +34,7 @@ function loadState() {
       ...structuredClone(defaultState),
       ...saved,
       profile: { ...defaultState.profile, ...(saved.profile || {}) },
+      messages: Array.isArray(saved.messages) ? saved.messages.filter((m) => !m?.typing) : [],
       photo: null,
     };
   } catch {
@@ -381,6 +387,7 @@ function go(screen) {
     toast("先做一份探索手册吧");
     screen = "home";
   }
+  if (screen !== "explain") stopSpeech();
   $$(".screen").forEach((el) => el.classList.remove("is-active"));
   const target = $(`#screen-${screen}`);
   if (target) {
@@ -536,12 +543,217 @@ function renderPlan() {
 
 /* ------------------------------ 发现 ------------------------------ */
 
+const EXPLAIN_STOPS = [0, 0.22, 0.48, 0.74];
+
+const explainAnim = {
+  run: 0,
+  raf: 0,
+  active: false,
+  finishing: false,
+  userCancelled: false,
+  abortController: null,
+  progress: 0,
+  slow: false,
+  length: 0,
+  items: [],
+};
+
+function explainStepsFor(age) {
+  return [
+    { title: "识别照片里的主角", caption: "先看清展品、建筑或动植物的轮廓与细节" },
+    { title: "翻查权威科普与展签资料", caption: "核对名称、年代和背后的科学依据" },
+    { title: "区分史实、传说与争议", caption: "有证据的标史实，待讨论的标争议" },
+    { title: `写好适合 ${age} 岁的三套讲法`, caption: "故事版、探索版、专业版，再配一个现场小任务" },
+  ];
+}
+
+function startExplainLoading(age, abortController) {
+  const a = explainAnim;
+  const run = ++a.run;
+  cancelAnimationFrame(a.raf);
+  a.active = true;
+  a.finishing = false;
+  a.userCancelled = false;
+  a.abortController = abortController;
+  a.progress = 0;
+  a.slow = false;
+
+  a.card = $("#explain-loading");
+  a.card.classList.remove("hidden", "is-done");
+  $("#photo-wrap").classList.add("is-scanning");
+  $("#explain-slow").classList.add("hidden");
+  $("#explain-load-title").innerHTML =
+    '行知正在仔细观察<span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>';
+
+  const specSteps = explainStepsFor(age);
+  const steps = $("#explain-steps");
+  const nodes = $("#explain-nodes");
+  steps.innerHTML = specSteps
+    .map(
+      (step) => `<li class="journey-step">
+        <span class="step-mark"><svg class="icon"><use href="#i-check"/></svg></span>
+        <div class="step-text"><strong>${esc(step.title)}</strong><p>${esc(step.caption)}</p></div>
+      </li>`,
+    )
+    .join("");
+  nodes.innerHTML = specSteps
+    .map(
+      () => `<g class="journey-node">
+        <circle class="ring" r="5"/>
+        <path class="tick" d="m-2.4 0.2 1.6 1.6 3.1-3.6"/>
+      </g>`,
+    )
+    .join("");
+
+  a.track = $("#explain-track");
+  a.draw = $("#explain-draw");
+  a.traveler = $("#explain-traveler");
+  a.slowEl = $("#explain-slow");
+  a.length = a.track.getTotalLength();
+  a.draw.style.strokeDasharray = String(a.length);
+
+  const at = (ratio) => a.track.getPointAtLength(a.length * ratio);
+  const place = (el, point) =>
+    el.setAttribute("transform", `translate(${point.x.toFixed(1)} ${point.y.toFixed(1)})`);
+  a.items = specSteps.map((_, index) => {
+    const node = nodes.children[index];
+    place(node, at(EXPLAIN_STOPS[index]));
+    return { step: steps.children[index], node, state: null };
+  });
+  const end = at(1);
+  const endDot = $("#explain-end");
+  if (endDot) {
+    endDot.setAttribute("cx", end.x.toFixed(1));
+    endDot.setAttribute("cy", end.y.toFixed(1));
+  }
+  place($("#explain-badge-wrap"), end);
+
+  paintExplainLoading(0);
+  a.card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+  const start = performance.now();
+  const reduced = prefersReducedMotion();
+  let lastPaint = 0;
+  const tick = (now) => {
+    if (a.run !== run || a.finishing) return;
+    if (!reduced || now - lastPaint >= 250) {
+      lastPaint = now;
+      paintExplainLoading(journeyProgress((now - start) / 1000, 15));
+    }
+    a.raf = requestAnimationFrame(tick);
+  };
+  a.raf = requestAnimationFrame(tick);
+}
+
+function paintExplainLoading(p) {
+  const a = explainAnim;
+  a.progress = p;
+  a.draw.style.strokeDashoffset = String(a.length * (1 - p));
+  const at = a.track.getPointAtLength(a.length * p);
+  a.traveler.setAttribute("transform", `translate(${at.x.toFixed(1)} ${at.y.toFixed(1)})`);
+  a.items.forEach((item, index) => {
+    const doneAt = EXPLAIN_STOPS[index + 1] ?? 1;
+    let name;
+    if (p >= doneAt) {
+      name = "is-done";
+    } else if (a.finishing) {
+      name = item.state === "is-active" ? "is-active" : "";
+    } else if (p >= EXPLAIN_STOPS[index]) {
+      name = "is-active";
+    } else {
+      name = "";
+    }
+    if (item.state === name) return;
+    item.state = name;
+    item.step.className = `journey-step ${name}`.trim();
+    item.node.setAttribute("class", `journey-node ${name}`.trim());
+  });
+  const slow = !a.finishing && p >= 0.94 && p < 1;
+  if (slow !== a.slow) {
+    a.slow = slow;
+    a.slowEl.classList.toggle("hidden", !slow);
+  }
+  a.card.classList.toggle("is-done", p >= 1);
+}
+
+function hideExplainLoading() {
+  const a = explainAnim;
+  a.run += 1;
+  a.active = false;
+  a.finishing = false;
+  a.abortController = null;
+  cancelAnimationFrame(a.raf);
+  a.raf = 0;
+  $("#explain-loading").classList.add("hidden");
+  $("#explain-loading").classList.remove("is-done");
+  $("#photo-wrap").classList.remove("is-scanning");
+}
+
+function finishExplainLoading() {
+  const a = explainAnim;
+  if (!a.active || document.hidden) {
+    hideExplainLoading();
+    return Promise.resolve();
+  }
+  cancelAnimationFrame(a.raf);
+  a.raf = 0;
+  const run = ++a.run;
+  const from = a.progress;
+  const start = performance.now();
+  a.finishing = true;
+  a.slow = false;
+  a.slowEl.classList.add("hidden");
+
+  if (prefersReducedMotion()) {
+    paintExplainLoading(1);
+    $("#explain-load-title").textContent = "看明白了，开始讲解";
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        if (a.run === run) hideExplainLoading();
+        resolve();
+      }, 450);
+    });
+  }
+
+  return new Promise((resolve) => {
+    const tick = (now) => {
+      if (a.run !== run) return resolve();
+      const k = Math.min(1, (now - start) / (220 + 200 * (1 - from)));
+      paintExplainLoading(k < 1 ? from + (1 - from) * (1 - (1 - k) ** 3) : 1);
+      if (k < 1) {
+        a.raf = requestAnimationFrame(tick);
+      } else {
+        a.raf = 0;
+        $("#explain-load-title").textContent = "看明白了，开始讲解";
+        setTimeout(() => {
+          if (a.run === run) hideExplainLoading();
+          resolve();
+        }, 550);
+      }
+    };
+    a.raf = requestAnimationFrame(tick);
+  });
+}
+
+function cancelExplainLoading(showToast = true) {
+  const a = explainAnim;
+  if (!a.active) return;
+  a.userCancelled = true;
+  const ctrl = a.abortController;
+  hideExplainLoading();
+  ctrl?.abort();
+  if (showToast) toast("已取消识别");
+}
+
 function resetCamera() {
+  if (explainAnim.active) cancelExplainLoading(false);
+  stopSpeech();
   state.explain = null;
   state.photo = null;
   state.messages = [];
   saveState();
   $("#photo-wrap").classList.add("hidden");
+  $("#photo-wrap").classList.remove("is-scanning");
   $("#camera-empty").classList.remove("hidden");
   $("#explain-result").classList.add("hidden");
   $("#explain-loading").classList.add("hidden");
@@ -556,13 +768,25 @@ function showPhoto(dataUrl) {
 }
 
 async function loadSamplePhoto() {
+  if (sampleLoading || explainAnim.active) return;
+  sampleLoading = true;
+  const btn = $("#sample-photo");
+  const prevHtml = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '正在载入示例照片<span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>';
   try {
     const res = await fetch("/assets/trex-demo.jpg");
     const blob = await res.blob();
     const dataUrl = await blobToDataUrl(blob);
     showPhoto(dataUrl);
+    btn.innerHTML = prevHtml;
+    btn.disabled = false;
+    sampleLoading = false;
     await handleExplain(dataUrl);
   } catch {
+    btn.innerHTML = prevHtml;
+    btn.disabled = false;
+    sampleLoading = false;
     toast("示例图片加载失败");
   }
 }
@@ -604,8 +828,11 @@ function compressImage(file) {
 }
 
 async function handleExplain(dataUrl) {
-  $("#explain-loading").classList.remove("hidden");
+  if (explainAnim.active) cancelExplainLoading(false);
+  stopSpeech();
   $("#explain-result").classList.add("hidden");
+  const controller = new AbortController();
+  startExplainLoading(state.profile.age, controller);
   try {
     const result = await api(
       "/api/explain",
@@ -614,16 +841,17 @@ async function handleExplain(dataUrl) {
         age: state.profile.age,
         city: state.profile.city,
       },
-      { timeoutMs: 95000 },
+      { timeoutMs: 95000, signal: controller.signal },
     );
     state.explain = result;
     state.explainMode = "explore";
     state.messages = [];
     saveState();
-    $("#explain-loading").classList.add("hidden");
+    await finishExplainLoading();
     renderExplain();
   } catch (err) {
-    $("#explain-loading").classList.add("hidden");
+    if (explainAnim.userCancelled) return;
+    hideExplainLoading();
     toast(errorText(err, "识别失败，请换一张试试"));
   }
 }
@@ -712,7 +940,7 @@ function renderChat() {
         return `<div class="bubble user">${esc(m.text)}</div>`;
       }
       if (m.typing) {
-        return `<div class="bubble ai typing">行知正在查资料…</div>`;
+        return `<div class="bubble ai typing" role="status" aria-live="polite"><span class="think-orb" aria-hidden="true"></span><span class="think-text">${esc(m.phaseText || "行知正在翻查资料")}</span><span class="dots" aria-hidden="true"><span></span><span></span><span></span></span></div>`;
       }
       const type = normalizeFactType(m.type);
       const source = m.source ? `<span>来源 · ${esc(m.source)}</span>` : "";
@@ -727,13 +955,33 @@ function renderChat() {
 
 async function askQuestion(question) {
   const q = String(question || "").trim();
-  if (!q || !state.explain) return;
+  if (!q || !state.explain || askInFlight) return;
+  askInFlight = true;
+  const submitBtn = $('#ask-form button[type="submit"]');
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = '<span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>';
+  }
+  const phases = [
+    "行知正在翻查资料",
+    "正在区分史实与争议",
+    `正在组织给 ${state.profile.age} 岁的回答`,
+  ];
   state.messages.push({ role: "user", text: q });
   if (!state.asked.includes(q)) state.asked.push(q);
-  const typing = { role: "ai", typing: true };
+  const typing = { role: "ai", typing: true, phaseText: phases[0] };
   state.messages.push(typing);
   renderChat();
   saveState();
+
+  let phaseIndex = 0;
+  const phaseTimer = setInterval(() => {
+    phaseIndex = Math.min(phases.length - 1, phaseIndex + 1);
+    typing.phaseText = phases[phaseIndex];
+    const el = $("#chat .bubble.typing .think-text");
+    if (el) el.textContent = typing.phaseText;
+  }, 1800);
+
   try {
     const res = await api(
       "/api/ask",
@@ -758,37 +1006,106 @@ async function askQuestion(question) {
       type: "争议",
       source: "待考证",
     });
+  } finally {
+    clearInterval(phaseTimer);
+    askInFlight = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "发送";
+    }
   }
   renderChat();
   saveState();
 }
 
-async function speakExplain() {
-  const text = state.explain?.[state.explainMode] || state.explain?.explore;
-  if (!text) return;
+function setTtsState(mode) {
+  ttsState = mode;
+  const btn = $("#tts-btn");
+  if (!btn) return;
+  btn.classList.toggle("is-loading", mode === "loading");
+  btn.classList.toggle("is-playing", mode === "playing");
+  if (mode === "loading") {
+    btn.innerHTML =
+      '<span class="tts-bars is-loading" aria-hidden="true"><i></i><i></i><i></i></span><span>正在合成语音</span><span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>';
+  } else if (mode === "playing") {
+    btn.innerHTML =
+      '<span class="tts-bars is-playing" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>正在朗读 · 点击停止</span>';
+  } else {
+    btn.innerHTML = '<svg class="icon"><use href="#i-sound"/></svg><span>朗读讲解</span>';
+  }
+}
+
+function stopSpeech() {
+  ttsRun += 1;
+  if (ttsAbortController) {
+    ttsAbortController.abort();
+    ttsAbortController = null;
+  }
   if (currentAudio) {
     currentAudio.pause();
     currentAudio = null;
   }
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+  if (ttsState !== "idle") setTtsState("idle");
+}
+
+async function speakExplain() {
+  if (ttsState === "loading" || ttsState === "playing") {
+    stopSpeech();
+    return;
+  }
+  const text = stripMd(state.explain?.[state.explainMode] || state.explain?.explore || "");
+  if (!text) return;
+
+  const run = ++ttsRun;
+  const controller = new AbortController();
+  ttsAbortController = controller;
+  setTtsState("loading");
+
   try {
-    const res = await api("/api/tts", { text }, { timeoutMs: 20000 });
+    const res = await api("/api/tts", { text }, { timeoutMs: 20000, signal: controller.signal });
+    if (run !== ttsRun) return;
+    ttsAbortController = null;
     if (res?.url) {
-      currentAudio = new Audio(res.url);
-      await currentAudio.play();
-      toast("正在朗读讲解");
+      const audio = new Audio(res.url);
+      currentAudio = audio;
+      const done = () => {
+        if (currentAudio === audio) currentAudio = null;
+        if (run === ttsRun) setTtsState("idle");
+      };
+      audio.addEventListener("ended", done, { once: true });
+      audio.addEventListener("error", done, { once: true });
+      await audio.play();
+      if (run !== ttsRun) {
+        audio.pause();
+        return;
+      }
+      setTtsState("playing");
       return;
     }
-  } catch {
+  } catch (err) {
+    if (run !== ttsRun || err?.name === "AbortError") return;
+    ttsAbortController = null;
     /* 使用浏览器语音兜底 */
   }
+
+  if (run !== ttsRun) return;
   if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = "zh-CN";
     utterance.rate = 0.95;
+    const done = () => {
+      if (run === ttsRun) setTtsState("idle");
+    };
+    utterance.onend = done;
+    utterance.onerror = done;
+    setTtsState("playing");
     window.speechSynthesis.speak(utterance);
-    toast("正在朗读讲解");
   } else {
+    setTtsState("idle");
     toast("当前环境不支持语音朗读");
   }
 }
@@ -925,10 +1242,10 @@ function restart() {
 /* ------------------------------ 健康检查 ------------------------------ */
 
 async function checkHealth() {
+  const pill = $("#status-pill");
   try {
     const res = await fetch("/api/health");
     const data = await res.json();
-    const pill = $("#status-pill");
     if (data.live) {
       pill.classList.add("live");
       pill.innerHTML = '<span class="dot"></span>百炼在线 · FlyAI 实时';
@@ -936,7 +1253,9 @@ async function checkHealth() {
       pill.innerHTML = '<span class="dot"></span>演示模式';
     }
   } catch {
-    $("#status-pill").innerHTML = '<span class="dot"></span>离线';
+    pill.innerHTML = '<span class="dot"></span>离线';
+  } finally {
+    pill.classList.remove("is-connecting");
   }
 }
 
@@ -981,6 +1300,7 @@ function bindEvents() {
     }
     const modeBtn = event.target.closest("#mode-tabs button");
     if (modeBtn) {
+      stopSpeech();
       state.explainMode = modeBtn.dataset.mode;
       renderExplainText();
       return;
@@ -1010,10 +1330,14 @@ function bindEvents() {
   $("#open-report").addEventListener("click", () => go("report"));
   $("#sample-photo").addEventListener("click", loadSamplePhoto);
   $("#photo-change").addEventListener("click", resetCamera);
+  $("#explain-cancel").addEventListener("click", () => {
+    cancelExplainLoading(true);
+    resetCamera();
+  });
   $("#file-input").addEventListener("change", async (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (!file || explainAnim.active) return;
     try {
       const dataUrl = await compressImage(file);
       showPhoto(dataUrl);
